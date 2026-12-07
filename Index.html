@@ -1802,6 +1802,11 @@
               { icon: '🛡️', label: 'Role Access Matrix', key: 'rolematrix', desc: 'Configure General Manager, Team Leader & Staff permissions' },
               { icon: '🗑️', label: 'Remove Team Member', key: 'removemember', desc: 'Remove a member from roster' }
             ] : []),
+            ...(isLead ? [
+              { icon: '➕', label: 'Add My Staff Member', key: 'addmember', desc: 'Add a new staff member reporting under your team' },
+              { icon: '✏️', label: 'Edit My Staff Member', key: 'editmember', desc: 'Update your staff member name, position, site & PIN' },
+              { icon: '🗑️', label: 'Remove My Staff Member', key: 'removemember', desc: 'Remove an unassigned staff member from your team' }
+            ] : []),
             ...(canManageHierarchy() ? [
               { icon: '🧭', label: 'Team Reporting Lines', key: 'hierarchy', desc: 'View Team Leader & under-member tree' }
             ] : []),
@@ -1964,9 +1969,15 @@
         return;
       }
 
-      const gmOnlyKeys = ['addmember', 'editmember', 'rolematrix', 'removemember', 'newproject', 'deleteproject', 'excel', 'cloud'];
+      const gmOnlyKeys = ['rolematrix', 'newproject', 'deleteproject', 'excel', 'cloud'];
       if (gmOnlyKeys.includes(key) && !isGeneralManager()) {
         showToast('Access restricted to General Manager');
+        return;
+      }
+
+      const leaderOrGmKeys = ['addmember', 'editmember', 'removemember', 'hierarchy', 'editproject', 'assignprojectmember', 'projectmembers', 'milestone', 'assign', 'ping', 'cleanup', 'recurring'];
+      if (leaderOrGmKeys.includes(key) && !canManageHierarchy()) {
+        showToast('Access restricted to General Manager or Team Leader');
         return;
       }
 
@@ -2110,10 +2121,8 @@
                   <button type="button" onclick="openFocusedActionPage('assignprojectmember')" class="px-3.5 py-2 rounded-xl bg-[#2C3EB3] hover:bg-blue-700 text-white text-xs font-extrabold transition">
                     👥 Assign to Project
                   </button>
-                ` : ''}
-                ${isGM ? `
                   <button type="button" onclick="openFocusedActionPage('addmember')" class="px-3.5 py-2 rounded-xl bg-[#11C23A] hover:bg-emerald-500 text-slate-950 text-xs font-extrabold transition">
-                    ➕ Add Member &amp; Role
+                    ${isGM ? '➕ Add Member &amp; Role' : '➕ Add My Staff Member'}
                   </button>
                 ` : ''}
               </div>
@@ -2153,6 +2162,7 @@
                       const projBadges = assignedProjs.length
                         ? assignedProjs.map(p => `<span class="px-2 py-0.5 rounded bg-blue-100 text-[#2C3EB3] font-mono text-[10px] font-bold">${escapeHtml(p.code)}</span>`).join(' ')
                         : '<span class="text-[11px] text-slate-400 italic">Unassigned</span>';
+                      const canEditThisMember = isGM || (isLead && m.supervisorId === currentUser?.id);
                       return `
                         <tr class="hover:bg-blue-50/60 transition">
                           <td class="py-3 px-4 font-mono text-xs text-slate-400">${idx + 1}</td>
@@ -2182,7 +2192,7 @@
                               <button type="button" onclick="setTodayBigMember('${escapeHtml(m.id)}'); closeFocusedActionPage(); document.getElementById('individualTodayBigBoard')?.scrollIntoView({behavior:'smooth'});" class="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-xs font-bold text-[#2C3EB3]">
                                 📺 Today
                               </button>
-                              ${isGM ? `
+                              ${canEditThisMember ? `
                                 <button type="button" onclick="openFocusedActionPage('editmember')" class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-50 border border-blue-200 text-xs font-bold text-slate-700">
                                   ✏️ Edit
                                 </button>
@@ -2234,7 +2244,7 @@
                 <ul class="text-xs text-slate-700 space-y-1 list-disc pl-4">
                   <li>Sees <strong>only their assigned projects</strong></li>
                   <li>Sees &amp; manages <strong>only their under-members</strong></li>
-                  <li>Assigns tasks, logs progress, approves QA &amp; edits assigned project details</li>
+                  <li>Adds their own staff members &amp; assigns deliverables</li>
                   <li>Cannot view unassigned projects or other leaders' teams</li>
                 </ul>
               </div>
@@ -2247,7 +2257,7 @@
                 <h3 class="text-base font-black text-slate-900">Personal Today Board &amp; Field Ops</h3>
                 <ul class="text-xs text-slate-700 space-y-1 list-disc pl-4">
                   <li>Sees <strong>only their own tasks</strong> and assigned projects</li>
-                  <li>Updates progress sliders, hours &amp; daily field check-ins</li>
+                  <li>Updates progress sliders, manual subtasks &amp; daily field check-ins</li>
                   <li>Escalates blockers to their Team Leader</li>
                 </ul>
               </div>
@@ -2302,11 +2312,21 @@
         return;
       }
 
-      // --- 1. ADD NEW MEMBER & ROLE ---
+      // --- 1. ADD NEW MEMBER & ROLE (GENERAL MANAGER OR TEAM LEADER) ---
       if (key === 'addmember') {
         const teamLeaders = membersState.filter(m => m.accessRole === 'supervisor' || m.accessRole === 'manager' || m.isSupervisor);
+        const assignableProjects = isGM ? projectsState : roleVisibleProjects;
+        const defaultNewSite = isLead && currentUser?.site ? currentUser.site : 'Phnom Penh HQ';
+
         page.innerHTML = `
-          ${buildFocusedPageHeader('Team Management', '➕', 'Add New Member & Assign Role', 'Create a new General Manager, Team Leader, or Staff account with reporting line and project access.')}
+          ${buildFocusedPageHeader(
+            'Team Management',
+            '➕',
+            isGM ? 'Add New Member & Assign Role' : 'Add Staff Member Under My Team',
+            isGM
+              ? 'Create a new General Manager, Team Leader, or Staff account with reporting line and project access.'
+              : `Create a new Staff account reporting directly under ${currentUser?.name || 'Team Leader'} and assign them to your projects.`
+          )}
           <div class="p-6 sm:p-8 max-w-4xl mx-auto space-y-6">
             <div class="p-6 rounded-2xl bg-[#F4F9FF] border border-blue-200 space-y-5">
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -2316,26 +2336,31 @@
                 </div>
                 <div>
                   <label class="block text-xs font-extrabold uppercase text-slate-700 mb-1.5">System Access Role *</label>
-                  <select id="botNewMemAccess" onchange="onNewMemberRoleSelectChange()" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-blue-200 text-sm font-bold text-slate-900 focus:outline-none focus:border-blue-600">
-                    <option value="staff">👷 Staff Member (Personal Today Board &amp; Field Ops)</option>
-                    <option value="supervisor">🧭 Team Leader (Sees Only Assigned Projects &amp; Under-Members)</option>
-                    <option value="manager">🛡️ General Manager (Full Visibility &amp; Control Over Everything)</option>
+                  <select id="botNewMemAccess" onchange="onNewMemberRoleSelectChange()" ${isLead ? 'disabled' : ''} class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-blue-200 text-sm font-bold text-slate-900 focus:outline-none focus:border-blue-600 disabled:bg-blue-50 disabled:text-slate-700">
+                    <option value="staff" selected>👷 Staff Member (Personal Today Board &amp; Field Ops)</option>
+                    ${isGM ? `
+                      <option value="supervisor">🧭 Team Leader (Sees Only Assigned Projects &amp; Under-Members)</option>
+                      <option value="manager">🛡️ General Manager (Full Visibility &amp; Control Over Everything)</option>
+                    ` : ''}
                   </select>
                 </div>
                 <div>
                   <label class="block text-xs font-extrabold uppercase text-slate-700 mb-1.5">Job Position Title</label>
-                  <input id="botNewMemRole" type="text" value="Field Survey Engineer" placeholder="e.g., Team Leader — Geodetic Survey" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-blue-200 text-sm text-slate-900 focus:outline-none focus:border-blue-600" />
+                  <input id="botNewMemRole" type="text" value="Field Survey Engineer" placeholder="e.g., Geodetic Technician / QA Inspector" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-blue-200 text-sm text-slate-900 focus:outline-none focus:border-blue-600" />
                 </div>
                 <div>
                   <label class="block text-xs font-extrabold uppercase text-slate-700 mb-1.5">Reports Under (Team Leader)</label>
-                  <select id="botNewMemSup" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-blue-200 text-sm text-slate-900 focus:outline-none focus:border-blue-600">
-                    <option value="">${escapeHtml(managerProfile.name)} (General Manager)</option>
-                    ${teamLeaders.map(s => `<option value="${escapeHtml(s.id)}">🧭 ${escapeHtml(s.name)} — ${escapeHtml(s.role)}</option>`).join('')}
+                  <select id="botNewMemSup" ${isLead ? 'disabled' : ''} class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-blue-200 text-sm font-bold text-slate-900 focus:outline-none focus:border-blue-600 disabled:bg-blue-50 disabled:text-slate-700">
+                    ${isLead && currentUser
+                      ? `<option value="${escapeHtml(currentUser.id)}" selected>🧭 ${escapeHtml(currentUser.name)} (My Team)</option>`
+                      : `<option value="">${escapeHtml(managerProfile.name)} (General Manager)</option>` +
+                        teamLeaders.map(s => `<option value="${escapeHtml(s.id)}">🧭 ${escapeHtml(s.name)} — ${escapeHtml(s.role)}</option>`).join('')
+                    }
                   </select>
                 </div>
                 <div>
                   <label class="block text-xs font-extrabold uppercase text-slate-700 mb-1.5">Primary Site (Manual Entry)</label>
-                  <input id="botNewMemSite" type="text" value="Phnom Penh HQ" placeholder="Type site name (e.g., BTB500, Siem Reap)" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-blue-200 text-sm text-slate-900 focus:outline-none focus:border-blue-600" />
+                  <input id="botNewMemSite" type="text" value="${escapeHtml(defaultNewSite)}" placeholder="Type site name (e.g., BTB500, Siem Reap)" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-blue-200 text-sm text-slate-900 focus:outline-none focus:border-blue-600" />
                 </div>
                 <div>
                   <label class="block text-xs font-extrabold uppercase text-slate-700 mb-1.5">4-Digit Login PIN</label>
@@ -2343,11 +2368,11 @@
                 </div>
               </div>
 
-              ${projectsState.length ? `
+              ${assignableProjects.length ? `
                 <div class="pt-3 border-t border-blue-200 space-y-2">
                   <label class="block text-xs font-extrabold uppercase text-slate-700">Optional: Assign Immediately to Project(s)</label>
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    ${projectsState.map(p => `
+                    ${assignableProjects.map(p => `
                       <label class="p-2.5 rounded-xl bg-white border border-blue-200 flex items-center gap-2 cursor-pointer hover:border-[#2C3EB3]">
                         <input type="checkbox" class="new-mem-proj-cb w-4 h-4 accent-[#11C23A]" value="${escapeHtml(p.id)}" />
                         <span class="text-xs font-bold text-slate-800 truncate"><span class="font-mono text-[#2C3EB3]">${escapeHtml(p.code)}</span> — ${escapeHtml(p.name)}</span>
@@ -2362,7 +2387,7 @@
                   Cancel
                 </button>
                 <button type="button" onclick="submitBotNewMember(true)" class="px-6 py-2.5 rounded-xl bg-[#11C23A] hover:bg-emerald-600 text-slate-950 text-sm font-black shadow-sm">
-                  ✓ Save Member &amp; Role
+                  ${isGM ? '✓ Save Member &amp; Role' : '✓ Add Staff Member to My Team'}
                 </button>
               </div>
             </div>
@@ -2371,61 +2396,87 @@
         return;
       }
 
-      // --- 2. MODIFY MEMBER NAME & ROLE ---
+      // --- 2. MODIFY MEMBER NAME & ROLE (SCOPED BY ROLE) ---
       if (key === 'editmember') {
         const teamLeaders = membersState.filter(m => m.accessRole === 'supervisor' || m.accessRole === 'manager' || m.isSupervisor);
+        const editableMembers = isGM
+          ? membersState
+          : membersState.filter(m => m.supervisorId === currentUser?.id);
+
         page.innerHTML = `
-          ${buildFocusedPageHeader('Team Management', '✏️', 'Modify Member Name, Role & Team Leader Assignment', 'Update full name, General Manager / Team Leader / Staff role, reporting line, and PIN.')}
+          ${buildFocusedPageHeader(
+            'Team Management',
+            '✏️',
+            isGM ? 'Modify Member Name, Role & Team Leader Assignment' : 'Edit My Team Staff Members',
+            isGM
+              ? 'Update full name, General Manager / Team Leader / Staff role, reporting line, and PIN.'
+              : `Update full name, position title, primary site, and 4-digit PIN for staff reporting under ${currentUser?.name || 'you'}.`
+          )}
           <div class="p-6 sm:p-8 space-y-4">
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              ${membersState.map(m => `
-                <div class="p-5 rounded-2xl bg-[#F4F9FF] border border-blue-200 space-y-3">
-                  <div class="flex items-center justify-between">
-                    <div class="flex items-center gap-2.5">
-                      <div class="w-9 h-9 rounded-xl bg-[#2C3EB3] text-white font-extrabold text-xs flex items-center justify-center">${getInitials(m.name)}</div>
-                      <span class="font-mono text-xs font-bold text-slate-500">${escapeHtml(m.id)}</span>
+            ${editableMembers.length ? `
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                ${editableMembers.map(m => `
+                  <div class="p-5 rounded-2xl bg-[#F4F9FF] border border-blue-200 space-y-3">
+                    <div class="flex items-center justify-between">
+                      <div class="flex items-center gap-2.5">
+                        <div class="w-9 h-9 rounded-xl bg-[#2C3EB3] text-white font-extrabold text-xs flex items-center justify-center">${getInitials(m.name)}</div>
+                        <span class="font-mono text-xs font-bold text-slate-500">${escapeHtml(m.id)}</span>
+                      </div>
+                      <span class="px-2.5 py-0.5 rounded-full bg-white border border-blue-200 font-mono text-[11px] font-bold text-[#2C3EB3]">📍 ${escapeHtml(m.site)}</span>
                     </div>
-                    <span class="px-2.5 py-0.5 rounded-full bg-white border border-blue-200 font-mono text-[11px] font-bold text-[#2C3EB3]">📍 ${escapeHtml(m.site)}</span>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label class="block text-[11px] font-bold text-slate-600 mb-1">Member Full Name</label>
+                        <input id="botEditName-${escapeHtml(m.id)}" type="text" value="${escapeHtml(m.name)}" class="w-full px-3 py-2 rounded-xl bg-white border border-blue-200 text-sm font-bold" />
+                      </div>
+                      <div>
+                        <label class="block text-[11px] font-bold text-slate-600 mb-1">Access Role</label>
+                        <select id="botEditAccess-${escapeHtml(m.id)}" ${isLead ? 'disabled' : ''} class="w-full px-3 py-2 rounded-xl bg-white border border-blue-200 text-sm font-bold disabled:bg-blue-50 disabled:text-slate-600">
+                          <option value="staff" ${m.accessRole === 'staff' ? 'selected' : ''}>👷 Staff Member</option>
+                          ${isGM ? `
+                            <option value="supervisor" ${m.accessRole === 'supervisor' ? 'selected' : ''}>🧭 Team Leader</option>
+                            <option value="manager" ${m.accessRole === 'manager' ? 'selected' : ''}>🛡️ General Manager</option>
+                          ` : ''}
+                        </select>
+                      </div>
+                      <div>
+                        <label class="block text-[11px] font-bold text-slate-600 mb-1">Job Position Title</label>
+                        <input id="botEditRole-${escapeHtml(m.id)}" type="text" value="${escapeHtml(m.role)}" class="w-full px-3 py-2 rounded-xl bg-white border border-blue-200 text-sm" />
+                      </div>
+                      <div>
+                        <label class="block text-[11px] font-bold text-slate-600 mb-1">Reports Under (Team Leader)</label>
+                        <select id="botEditSup-${escapeHtml(m.id)}" ${isLead ? 'disabled' : ''} class="w-full px-3 py-2 rounded-xl bg-white border border-blue-200 text-sm disabled:bg-blue-50 disabled:text-slate-600">
+                          ${isLead && currentUser
+                            ? `<option value="${escapeHtml(currentUser.id)}" selected>🧭 ${escapeHtml(currentUser.name)} (My Team)</option>`
+                            : `<option value="">${escapeHtml(managerProfile.name)} (General Manager)</option>` +
+                              teamLeaders.filter(s => s.id !== m.id).map(s => `<option value="${escapeHtml(s.id)}" ${m.supervisorId === s.id ? 'selected' : ''}>🧭 ${escapeHtml(s.name)}</option>`).join('')
+                          }
+                        </select>
+                      </div>
+                      <div>
+                        <label class="block text-[11px] font-bold text-slate-600 mb-1">Primary Site</label>
+                        <input id="botEditSite-${escapeHtml(m.id)}" type="text" value="${escapeHtml(m.site)}" class="w-full px-3 py-2 rounded-xl bg-white border border-blue-200 text-sm" />
+                      </div>
+                      <div>
+                        <label class="block text-[11px] font-bold text-slate-600 mb-1">4-Digit PIN</label>
+                        <input id="botEditPin-${escapeHtml(m.id)}" type="text" maxlength="4" value="${escapeHtml(m.pin)}" class="w-full px-3 py-2 rounded-xl bg-white border border-blue-200 font-mono text-sm" />
+                      </div>
+                    </div>
+                    <button type="button" onclick="saveBotMemberRow('${escapeHtml(m.id)}')" class="w-full py-2.5 rounded-xl bg-[#2C3EB3] hover:bg-blue-700 text-white text-sm font-extrabold transition">
+                      Save Changes for ${escapeHtml(m.name)}
+                    </button>
                   </div>
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <label class="block text-[11px] font-bold text-slate-600 mb-1">Member Full Name</label>
-                      <input id="botEditName-${escapeHtml(m.id)}" type="text" value="${escapeHtml(m.name)}" class="w-full px-3 py-2 rounded-xl bg-white border border-blue-200 text-sm font-bold" />
-                    </div>
-                    <div>
-                      <label class="block text-[11px] font-bold text-slate-600 mb-1">Access Role</label>
-                      <select id="botEditAccess-${escapeHtml(m.id)}" class="w-full px-3 py-2 rounded-xl bg-white border border-blue-200 text-sm font-bold">
-                        <option value="staff" ${m.accessRole === 'staff' ? 'selected' : ''}>👷 Staff Member</option>
-                        <option value="supervisor" ${m.accessRole === 'supervisor' ? 'selected' : ''}>🧭 Team Leader</option>
-                        <option value="manager" ${m.accessRole === 'manager' ? 'selected' : ''}>🛡️ General Manager</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label class="block text-[11px] font-bold text-slate-600 mb-1">Job Position Title</label>
-                      <input id="botEditRole-${escapeHtml(m.id)}" type="text" value="${escapeHtml(m.role)}" class="w-full px-3 py-2 rounded-xl bg-white border border-blue-200 text-sm" />
-                    </div>
-                    <div>
-                      <label class="block text-[11px] font-bold text-slate-600 mb-1">Reports Under (Team Leader)</label>
-                      <select id="botEditSup-${escapeHtml(m.id)}" class="w-full px-3 py-2 rounded-xl bg-white border border-blue-200 text-sm">
-                        <option value="">${escapeHtml(managerProfile.name)} (General Manager)</option>
-                        ${teamLeaders.filter(s => s.id !== m.id).map(s => `<option value="${escapeHtml(s.id)}" ${m.supervisorId === s.id ? 'selected' : ''}>🧭 ${escapeHtml(s.name)}</option>`).join('')}
-                      </select>
-                    </div>
-                    <div>
-                      <label class="block text-[11px] font-bold text-slate-600 mb-1">Primary Site</label>
-                      <input id="botEditSite-${escapeHtml(m.id)}" type="text" value="${escapeHtml(m.site)}" class="w-full px-3 py-2 rounded-xl bg-white border border-blue-200 text-sm" />
-                    </div>
-                    <div>
-                      <label class="block text-[11px] font-bold text-slate-600 mb-1">4-Digit PIN</label>
-                      <input id="botEditPin-${escapeHtml(m.id)}" type="text" maxlength="4" value="${escapeHtml(m.pin)}" class="w-full px-3 py-2 rounded-xl bg-white border border-blue-200 font-mono text-sm" />
-                    </div>
-                  </div>
-                  <button type="button" onclick="saveBotMemberRow('${escapeHtml(m.id)}')" class="w-full py-2.5 rounded-xl bg-[#2C3EB3] hover:bg-blue-700 text-white text-sm font-extrabold transition">
-                    Save Changes for ${escapeHtml(m.name)}
-                  </button>
-                </div>
-              `).join('')}
-            </div>
+                `).join('')}
+              </div>
+            ` : `
+              <div class="p-8 rounded-2xl bg-[#F4F9FF] border border-blue-200 text-center space-y-3">
+                <div class="text-base font-extrabold text-slate-900">No Staff Members Under Your Team Yet</div>
+                <p class="text-xs text-slate-600">Add your first staff member to start assigning deliverables and tracking field operations.</p>
+                <button type="button" onclick="openFocusedActionPage('addmember')" class="px-5 py-2.5 rounded-xl bg-[#11C23A] hover:bg-emerald-600 text-slate-950 text-sm font-black">
+                  ➕ Add My Staff Member
+                </button>
+              </div>
+            `}
           </div>
         `;
         return;
@@ -2466,13 +2517,20 @@
                 const leadProjs = getMemberAssignedProjects(lead.id);
                 return `
                   <div class="p-5 rounded-2xl bg-[#F4F9FF] border-2 border-indigo-200 space-y-3">
-                    <div class="flex items-center justify-between">
+                    <div class="flex items-center justify-between gap-2">
                       <div>
                         <span class="px-2 py-0.5 rounded bg-indigo-600 text-white font-mono text-[10px] font-bold">TEAM LEADER</span>
                         <h3 class="text-lg font-extrabold text-slate-900 mt-1">${escapeHtml(lead.name)}</h3>
                         <p class="text-xs text-slate-600">${escapeHtml(lead.role)} • 📍 ${escapeHtml(lead.site)}</p>
                       </div>
-                      <span class="px-3 py-1 rounded-full bg-white border border-indigo-200 font-mono text-xs font-bold text-indigo-800">${reports.length} Under-Member(s)</span>
+                      <div class="flex flex-col items-end gap-1.5">
+                        <span class="px-3 py-1 rounded-full bg-white border border-indigo-200 font-mono text-xs font-bold text-indigo-800">${reports.length} Under-Member(s)</span>
+                        ${canManageHierarchy() ? `
+                          <button type="button" onclick="openFocusedActionPage('addmember')" class="px-2.5 py-1 rounded-lg bg-[#11C23A] hover:bg-emerald-500 text-slate-950 text-[11px] font-extrabold transition">
+                            ➕ Add Staff
+                          </button>
+                        ` : ''}
+                      </div>
                     </div>
                     <div class="flex flex-wrap gap-1.5">
                       <span class="text-[11px] font-bold text-slate-500">Assigned Projects:</span>
@@ -2509,10 +2567,19 @@
         return;
       }
 
-      // --- 4. REMOVE TEAM MEMBER (BLOCKS DELETE IF ASSIGNED TO SPECIFIC PROJECT) ---
+      // --- 4. REMOVE TEAM MEMBER (SCOPED BY ROLE; BLOCKS DELETE IF ASSIGNED TO SPECIFIC PROJECT) ---
       if (key === 'removemember') {
+        const removableMembers = isGM
+          ? membersState
+          : membersState.filter(m => m.supervisorId === currentUser?.id);
+
         page.innerHTML = `
-          ${buildFocusedPageHeader('Team Management', '🗑️', 'Remove Team Member', 'Members assigned on a specific project cannot be deleted until removed or deleted from that project first.')}
+          ${buildFocusedPageHeader(
+            'Team Management',
+            '🗑️',
+            isGM ? 'Remove Team Member' : 'Remove My Staff Member',
+            'Members assigned on a specific project cannot be deleted until removed or deleted from that project first.'
+          )}
           <div class="p-6 sm:p-8 max-w-3xl mx-auto space-y-3">
             <div class="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
               <span>🛡️ <strong>Project Protection Rule:</strong> If a member is assigned on a specific project, remove or delete them from the project first before deleting their member profile.</span>
@@ -2520,7 +2587,7 @@
                 Manage Project Assignments →
               </button>
             </div>
-            ${membersState.map(m => {
+            ${removableMembers.length ? removableMembers.map(m => {
               const assignedProjs = getMemberAssignedProjects(m.id);
               const projTags = assignedProjs.length
                 ? assignedProjs.map(p => `<span class="px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-mono text-[10px] font-extrabold">🔒 Assigned: ${escapeHtml(p.code)}</span>`).join(' ')
@@ -2543,7 +2610,7 @@
                   <div data-member-delete-guard="${escapeHtml(m.id)}" class="hidden"></div>
                 </div>
               `;
-            }).join('')}
+            }).join('') : '<div class="p-8 rounded-2xl bg-[#F4F9FF] border border-blue-200 text-center text-sm font-bold text-slate-500">No staff members under your team to remove.</div>'}
           </div>
         `;
         return;
@@ -4492,8 +4559,8 @@
       const roleProjects = getRoleVisibleProjects();
 
       if (contextEl) {
-        if (activeDashboardTab === 'roster' && isGM) {
-          contextEl.innerHTML = `<button type="button" onclick="openFocusedActionPage('addmember')" class="px-3 py-1.5 rounded-xl bg-[#11C23A] hover:bg-emerald-500 text-slate-950 text-xs font-extrabold transition">+ Add Member</button>`;
+        if (activeDashboardTab === 'roster' && canManageHierarchy()) {
+          contextEl.innerHTML = `<button type="button" onclick="openFocusedActionPage('addmember')" class="px-3 py-1.5 rounded-xl bg-[#11C23A] hover:bg-emerald-500 text-slate-950 text-xs font-extrabold transition">${isGM ? '+ Add Member' : '+ Add Staff'}</button>`;
         } else if (activeDashboardTab === 'fieldops') {
           contextEl.innerHTML = `<button type="button" onclick="openFocusedActionPage('checkin')" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition">📍 Check-In</button>`;
         } else if (canManageHierarchy()) {
@@ -5290,12 +5357,22 @@
     }
 
     function submitBotNewMember(returnHome = false) {
+      if (!canManageHierarchy()) {
+        showToast('Only General Manager or Team Leader can add members');
+        return;
+      }
       const name = document.getElementById('botNewMemName')?.value.trim();
-      const accessRole = document.getElementById('botNewMemAccess')?.value || 'staff';
+      let accessRole = document.getElementById('botNewMemAccess')?.value || 'staff';
       const role = document.getElementById('botNewMemRole')?.value.trim() || 'Field Survey Engineer';
-      const supervisorId = document.getElementById('botNewMemSup')?.value || '';
-      const site = document.getElementById('botNewMemSite')?.value.trim() || 'Phnom Penh HQ';
+      let supervisorId = document.getElementById('botNewMemSup')?.value || '';
+      const site = document.getElementById('botNewMemSite')?.value.trim() || (currentUser?.site || 'Phnom Penh HQ');
       const pin = document.getElementById('botNewMemPin')?.value.trim() || '7777';
+
+      // Enforce Team Leader scope: new member is always Staff reporting directly under this Team Leader
+      if (isTeamLeader() && currentUser) {
+        accessRole = 'staff';
+        supervisorId = currentUser.id;
+      }
 
       if (!name) {
         showToast('Please enter member full name');
@@ -5321,7 +5398,11 @@
         supervisorId
       });
 
-      const checkedProjIds = Array.from(document.querySelectorAll('.new-mem-proj-cb:checked')).map(cb => cb.value);
+      const allowedProjIds = new Set(getRoleVisibleProjects().map(p => p.id));
+      const checkedProjIds = Array.from(document.querySelectorAll('.new-mem-proj-cb:checked'))
+        .map(cb => cb.value)
+        .filter(pid => isGeneralManager() || allowedProjIds.has(pid));
+
       checkedProjIds.forEach(pid => {
         const proj = getProjectById(pid);
         if (proj) {
@@ -5332,7 +5413,11 @@
       });
 
       savePersistedState();
-      showToast(`Added ${name} (${accessRole === 'supervisor' ? 'Team Leader' : (accessRole === 'manager' ? 'General Manager' : 'Staff')})`);
+      showToast(
+        isTeamLeader()
+          ? `Added staff member ${name} under ${currentUser.name}`
+          : `Added ${name} (${accessRole === 'supervisor' ? 'Team Leader' : (accessRole === 'manager' ? 'General Manager' : 'Staff')})`
+      );
       if (returnHome) closeFocusedActionPage();
       else renderAll();
     }
@@ -5340,6 +5425,10 @@
     function saveBotMemberRow(memberId) {
       const mem = getMemberById(memberId);
       if (!mem) return;
+      if (isTeamLeader() && mem.supervisorId !== currentUser?.id) {
+        showToast('You can only edit staff members under your team');
+        return;
+      }
       const n = document.getElementById(`botEditName-${memberId}`)?.value.trim();
       const a = document.getElementById(`botEditAccess-${memberId}`)?.value;
       const r = document.getElementById(`botEditRole-${memberId}`)?.value.trim();
@@ -5347,12 +5436,14 @@
       const site = document.getElementById(`botEditSite-${memberId}`)?.value.trim();
       const pin = document.getElementById(`botEditPin-${memberId}`)?.value.trim();
       if (n) mem.name = n;
-      if (a) {
-        mem.accessRole = a;
-        mem.isSupervisor = a === 'supervisor' || a === 'manager';
+      if (isGeneralManager()) {
+        if (a) {
+          mem.accessRole = a;
+          mem.isSupervisor = a === 'supervisor' || a === 'manager';
+        }
+        if (typeof s === 'string') mem.supervisorId = s === memberId ? '' : s;
       }
       if (r) mem.role = r;
-      if (typeof s === 'string') mem.supervisorId = s === memberId ? '' : s;
       if (site) mem.site = site;
       if (pin && /^\d{4}$/.test(pin)) mem.pin = pin;
       savePersistedState();
@@ -5364,6 +5455,11 @@
       const idx = membersState.findIndex(m => m.id === memberId);
       if (idx === -1) return;
       const member = membersState[idx];
+
+      if (isTeamLeader() && member.supervisorId !== currentUser?.id) {
+        showToast('You can only remove staff members under your team');
+        return;
+      }
 
       const assignedProjs = getMemberAssignedProjects(memberId);
       if (assignedProjs.length > 0) {
