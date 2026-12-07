@@ -1353,22 +1353,23 @@
         if (rawCloud) {
           cloudConfig = { ...cloudConfig, ...JSON.parse(rawCloud) };
         }
-      } catch (e) {}
-    }
-
-    function savePersistedState(pushCloud = true) {
-      try {
-        safeStorageSet(STORAGE_KEY, JSON.stringify({
-          managerProfile,
-          projectsState,
-          membersState,
-          tasksState,
-          fieldCheckinsState,
-          recurringTemplatesState,
-          notificationsState
-        }));
-        if (pushCloud && cloudConfig.connected && cloudConfig.url && cloudConfig.anonKey) {
-          syncWithSupabase('push', true);
+        const hashStr = String(window.location.hash || '');
+        if (hashStr.startsWith('#cloud=')) {
+          const encoded = hashStr.slice(7);
+          const decoded = JSON.parse(decodeURIComponent(atob(encoded)));
+          if (decoded && decoded.u && decoded.k) {
+            cloudConfig = {
+              url: normalizeSupabaseUrl(decoded.u),
+              anonKey: String(decoded.k).trim(),
+              connected: true,
+              lastSync: '',
+              lastError: ''
+            };
+            safeStorageSet(CLOUD_CONFIG_KEY, JSON.stringify(cloudConfig));
+            try {
+              window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            } catch (e) {}
+          }
         }
       } catch (e) {}
     }
@@ -3754,28 +3755,28 @@
                 </div>
               </div>
               ${cloudConfig.connected ? `
-                <button type="button" onclick="syncWithSupabase('pull', false)" class="px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs font-extrabold transition">
-                  🔄 Pull Live Data Now
-                </button>
+              <div class="p-3.5 rounded-xl bg-white border border-blue-200 text-xs text-slate-600 space-y-1.5">
+                <div class="font-extrabold text-slate-800">🌐 Sync Across Other Computers &amp; Phones:</div>
+                <p>1. Click <strong>☁️ Connect &amp; Push Local Data</strong> on this computer first.</p>
+                <p>2. <strong>Instant Share:</strong> Click <strong>📋 Copy Team Live Link</strong> and send that link to other computers—opening it connects them to your live cloud database immediately.</p>
+                <p>3. <strong>Permanent GitHub Publish:</strong> Or click <strong>⬇️ Download Connected index.html</strong> and upload it to GitHub Pages so your main GitHub URL connects every computer automatically.</p>
+              </div>
+
+              ${cloudConfig.connected && cloudConfig.url ? `
+                <div class="p-4 rounded-xl bg-emerald-50/90 border border-emerald-300 flex flex-wrap items-center justify-between gap-2.5">
+                  <div class="text-xs text-emerald-950 font-bold">
+                    ✓ Cloud DB Active — Share or publish to sync other devices:
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" onclick="copyTeamLiveCloudLink()" class="px-3.5 py-2 rounded-xl bg-[#2C3EB3] hover:bg-blue-700 text-white text-xs font-extrabold transition">
+                      📋 Copy Team Live Link
+                    </button>
+                    <button type="button" onclick="downloadConnectedIndexHtml()" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold transition">
+                      ⬇️ Download Connected index.html
+                    </button>
+                  </div>
+                </div>
               ` : ''}
-            </div>
-
-            <div class="p-6 rounded-2xl bg-[#F4F9FF] border border-blue-200 space-y-4">
-              <div>
-                <label class="block text-xs font-extrabold uppercase text-slate-700 mb-1.5">1. Supabase Project URL (From Project Settings → Data API) *</label>
-                <input id="botCloudUrl" type="url" value="${escapeHtml(cloudConfig.url)}" placeholder="https://your-project-id.supabase.co" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-blue-200 font-mono text-sm" />
-              </div>
-              <div>
-                <label class="block text-xs font-extrabold uppercase text-slate-700 mb-1.5">2. Supabase Publishable Key or Legacy Anon Key (From API Keys) *</label>
-                <input id="botCloudKey" type="text" value="${escapeHtml(cloudConfig.anonKey)}" placeholder="sb_publishable_... or eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-blue-200 font-mono text-sm" />
-              </div>
-
-              <div class="p-3.5 rounded-xl bg-white border border-blue-200 text-xs text-slate-600 space-y-1">
-                <div class="font-extrabold text-slate-800">💡 How Live Team Sync Works:</div>
-                <p>1. Open Supabase <strong>SQL Editor</strong>, paste <code class="font-mono text-[#2C3EB3] font-bold">database_schema.sql</code>, and click <strong>Run</strong>.</p>
-                <p>2. Copy your <strong>Project URL</strong> (from <em>Data API</em>) &amp; <strong>Publishable key</strong> or <strong>anon key</strong> (from <em>API Keys</em>) and click <strong>Connect &amp; Push Local Data</strong>.</p>
-                <p>3. Every connected team member using your published <code class="font-mono">index.html</code> will sync live automatically.</p>
-              </div>
 
               <div class="flex flex-wrap justify-end gap-3 pt-2 border-t border-blue-200">
                 <button type="button" onclick="disconnectCloudConfig()" class="px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-sm font-bold">
@@ -7050,24 +7051,83 @@
       showToast('Switched to local browser storage');
     }
 
-    async function deleteRemovedCloudRows(tableName, keepIds, headers, signal) {
-      const res = await fetch(`${cloudConfig.url}/rest/v1/${tableName}?select=id`, {
-        method: 'GET',
-        headers,
-        signal
-      });
-      if (!res.ok) return;
-      const remoteRows = await res.json();
-      if (!Array.isArray(remoteRows)) return;
-      const keepSet = new Set(keepIds);
-      const toDelete = remoteRows.map(r => r.id).filter(id => id && !keepSet.has(id));
-      for (const delId of toDelete) {
-        await fetch(`${cloudConfig.url}/rest/v1/${tableName}?id=eq.${encodeURIComponent(delId)}`, {
-          method: 'DELETE',
-          headers,
-          signal
-        });
+    function copyTeamLiveCloudLink() {
+      const url = normalizeSupabaseUrl(document.getElementById('botCloudUrl')?.value || cloudConfig.url);
+      const key = String(document.getElementById('botCloudKey')?.value || cloudConfig.anonKey || '').trim();
+      if (!url || !key) {
+        showToast('Connect Supabase URL and API Key first');
+        return;
       }
+      const baseUrl = window.location.href.split('#')[0];
+      const payload = btoa(encodeURIComponent(JSON.stringify({ u: url, k: key })));
+      const shareUrl = `${baseUrl}#cloud=${payload}`;
+
+      const tempInput = document.createElement('textarea');
+      tempInput.value = shareUrl;
+      tempInput.style.position = 'fixed';
+      tempInput.style.opacity = '0';
+      document.body.appendChild(tempInput);
+      tempInput.select();
+      try {
+        document.execCommand('copy');
+        showToast('Copied Team Live Link! Open this link on other computers to sync live data.');
+      } catch (e) {
+        showToast('Could not copy link automatically');
+      } finally {
+        document.body.removeChild(tempInput);
+      }
+    }
+
+    function downloadConnectedIndexHtml() {
+      const url = normalizeSupabaseUrl(document.getElementById('botCloudUrl')?.value || cloudConfig.url);
+      const anonKey = String(document.getElementById('botCloudKey')?.value || cloudConfig.anonKey || '').trim();
+      if (!url || !anonKey) {
+        showToast('Enter Supabase URL and API Key first');
+        return;
+      }
+      cloudConfig = { url, anonKey, connected: true, lastSync: cloudConfig.lastSync || '', lastError: '' };
+      safeStorageSet(CLOUD_CONFIG_KEY, JSON.stringify(cloudConfig));
+
+      const clonedDoc = document.documentElement.cloneNode(true);
+      const loginEl = clonedDoc.querySelector('#loginOverlay');
+      const focusEl = clonedDoc.querySelector('#focusedActionPage');
+      const mainDashEl = clonedDoc.querySelector('#mainDashboardWorkspace');
+      const toastEl = clonedDoc.querySelector('#toast');
+      const menuEl = clonedDoc.querySelector('#workspaceActionMenuBar');
+      if (loginEl) loginEl.classList.remove('hidden');
+      if (focusEl) {
+        focusEl.classList.add('hidden');
+        focusEl.innerHTML = '';
+      }
+      if (mainDashEl) mainDashEl.classList.remove('hidden');
+      if (toastEl) {
+        toastEl.classList.add('hidden');
+        toastEl.classList.remove('flex');
+      }
+      if (menuEl) menuEl.innerHTML = '';
+
+      const safeCloudJson = JSON.stringify({
+        url,
+        anonKey,
+        connected: true,
+        lastSync: ''
+      }).replace(/<\/script/gi, '<\\/script');
+
+      let htmlContent = '<!DOCTYPE html>\n' + clonedDoc.outerHTML;
+      htmlContent = htmlContent.replace(
+        /\/\* EMBEDDED_CLOUD_CONFIG_START \*\/[\s\S]*?\/\* EMBEDDED_CLOUD_CONFIG_END \*\//,
+        `/* EMBEDDED_CLOUD_CONFIG_START */${safeCloudJson}/* EMBEDDED_CLOUD_CONFIG_END */`
+      );
+
+      const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8;' });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = 'index.html';
+      a.click();
+      URL.revokeObjectURL(blobUrl);
+      showToast('Downloaded connected index.html — upload to GitHub Pages so all computers sync automatically!');
+    }
     }
 
     async function syncWithSupabase(mode = 'push', silent = false) {
